@@ -9,6 +9,8 @@ python3 -B Tools/YuliangGuard/yuliang_guard.py --root "${ROOT:?}" --clean --dry-
 
 以上两条命令均不修改扫描目录。**命令行的 `--apply` 会直接删除文件，无法通过废纸篓撤销。** 它要求显式指定 `--threshold-pct N`，仅在磁盘使用率严格大于 N 时执行，每个文件执行前都会重新检查。
 
+**缩小 `--root` 不会降低文件保护等级。** 例如，`/tmp/repo-old` 含有 `.git` 时，无论从仓库根目录、`.cache` 还是 `.cache/codex` 扫描，`.cache/codex/old.tmp` 都继承临时仓库（`temp_repo`）的 `confirm` 保护，不进入删除计划。执行前会再次检查祖先目录。若发现新增的临时仓库标记或检查出错，工具会保留该文件。
+
 ## Swift 接入约定（JSON v1）
 
 建议 App 仅调用扫描和预览。用 Foundation 的 `Process` 启动已配置的 Python 解释器，将脚本路径、参数和目录路径作为独立的 `arguments` 传入。后台分别读取 stdout 和 stderr，仅解码 stdout。返回的路径和错误可能包含本机信息，避免写入日志或上传。

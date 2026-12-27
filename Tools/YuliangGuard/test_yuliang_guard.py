@@ -68,8 +68,8 @@ class GuardTests(unittest.TestCase):
         self.root = self.base / "scan"
         self.root.mkdir(mode=0o700)
 
-    def cli(self, *args):
-        proc = invoke(self.root, *args, "--json")
+    def cli(self, *args, root=None):
+        proc = invoke(root or self.root, *args, "--json")
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         data = json.loads(proc.stdout)
         self.assertEqual(data["errors"], [])
@@ -235,6 +235,59 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["actions"], [])
         self.assertTrue(p.exists())
+
+    def test_narrowing_root_preserves_temp_repo_protection(self):
+        repo = self.root / "tmp/repo-old"
+        p = put(repo, ".cache/codex/old.tmp")
+        (repo / ".git").mkdir()
+        for root in (repo, repo / ".cache", p.parent):
+            with self.subTest(root=root):
+                scan = self.cli("--scan", root=root)
+                self.assertEqual(scan["categories"], {"temp_repo": {"safe": 0, "confirm": 9}})
+                self.assertEqual(self.cli(*DRY, root=root)["actions"], [])
+                result = self.cli(*APPLY, root=root)
+                self.assertEqual(result["actions"], [])
+                self.assertEqual(result["deleted_bytes"], 0)
+                self.assertTrue(p.exists())
+
+    def test_temp_repo_marker_created_after_scan(self):
+        repo = self.root / "tmp/project"
+        p = put(repo, ".cache/codex/old.tmp")
+        scanner = guard.Scanner(p.parent)
+        scanner.scan()
+        self.assertEqual([entry.path for entry in scanner.plan], [p])
+        (repo / ".git").touch()
+        self.assertEqual(guard.apply_one(p.parent, scanner.plan[0], 0), "protected")
+        self.assertTrue(p.exists())
+
+    def test_apply_skips_file_on_ancestor_marker_error(self):
+        repo = self.root / "tmp/project"
+        p = put(repo, ".cache/codex/old.tmp")
+        repo_id = guard.identity(repo.stat())
+        original = os.stat
+
+        def deny_marker(name, *args, **kwargs):
+            if name == ".git" and guard.identity(os.fstat(kwargs["dir_fd"])) == repo_id:
+                raise PermissionError(13, "denied")
+            return original(name, *args, **kwargs)
+
+        args = guard.argparse.Namespace(scan=False, clean=True, apply=True, dry_run=False,
+                                        root=str(self.root), threshold_pct=0)
+        with patch.object(guard.os, "stat", side_effect=deny_marker):
+            result = guard.run(args)
+        self.assertTrue(result["errors"])
+        self.assertEqual(result["actions"][0]["status"], "error")
+        self.assertEqual(result["deleted_bytes"], 0)
+        self.assertTrue(p.exists())
+
+    def test_independent_codex_cache_with_narrow_root(self):
+        p = put(self.root, "tmp/project/.cache/codex/old.tmp")
+        dry = self.cli(*DRY, root=p.parent)
+        self.assertEqual(dry["categories"], {"codex": {"safe": 9, "confirm": 0}})
+        self.assertEqual(dry["actions"], [{"path": str(p), "bytes": 9, "status": "would_delete"}])
+        result = self.cli(*APPLY, root=p.parent)
+        self.assertEqual(result["deleted_bytes"], 9)
+        self.assertFalse(p.exists())
 
     def test_exact_threshold_and_recheck_between_files(self):
         a = put(self.root, SCRATCH + "a.tmp")

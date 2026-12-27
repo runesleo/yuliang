@@ -64,6 +64,21 @@ def temp_base(p):
     return p.name == "tmp" or (p.name == "T" and str(p).startswith("/private/var/folders/"))
 
 
+def is_temp_repo(path, fd, names=None):
+    """Use the directory listing when walking, otherwise probe the pinned directory."""
+    if names is not None and ".git" not in names:
+        return False
+    if not (path.name.startswith(("clone-", "tmp-repo-", "repo-"))
+            or any(temp_base(p) for p in path.parents)):
+        return False
+    if names is None:
+        try:
+            os.stat(".git", dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+    return True
+
+
 def trusted_temp(p):
     # A project can also have a tmp/ folder. Never grant auto-clean solely on its name.
     if str(p) in ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"):
@@ -130,15 +145,18 @@ def canonical_root(raw):
 
 
 @contextmanager
-def open_directory(path):
-    """Pin every component without resolving symlinks."""
+def open_directory(path, check_ancestor=None):
+    """Pin each component without following links and report the first matching ancestor."""
     fd = os.open("/", DIR_FLAGS)
+    match = None
     try:
-        for component in path.parts[1:]:
+        for parent, component in zip(reversed(path.parents), path.parts[1:]):
+            if check_ancestor and match is None and check_ancestor(parent, fd):
+                match = parent
             child = os.open(component, DIR_FLAGS, dir_fd=fd)
             os.close(fd)
             fd = child
-        yield fd
+        yield fd, match
     finally:
         os.close(fd)
 
@@ -180,15 +198,18 @@ class Scanner:
         self.errors = []
 
     def scan(self):
-        with open_directory(self.root) as fd:
+        with open_directory(self.root, is_temp_repo) as (fd, repo):
             self.root_id = identity(os.fstat(fd))
             self.pct = usage(fd)
-            inherited = None
-            for parent in reversed(self.root.parents):
-                rule = fingerprint(parent)
-                if rule or parent.name == "node_modules":
-                    inherited = (rule or "node_modules", parent)
-                    break
+            if repo:
+                inherited = ("temp_repo", repo)
+            else:
+                inherited = None
+                for parent in reversed(self.root.parents):
+                    rule = fingerprint(parent)
+                    if rule or parent.name == "node_modules":
+                        inherited = (rule or "node_modules", parent)
+                        break
             self.walk(fd, self.root, inherited)
 
     def walk(self, fd, path, group):
@@ -196,11 +217,10 @@ class Scanner:
         with os.scandir(fd) as entries:
             items = sorted(entries, key=lambda item: item.name)
         names = {item.name for item in items}
-        if group is None:
+        if is_temp_repo(path, fd, names) and (not group or group[0] != "temp_repo"):
+            group = ("temp_repo", path)
+        elif group is None:
             rule = fingerprint(path)
-            if ".git" in names and (any(temp_base(p) for p in path.parents)
-                                    or path.name.startswith(("clone-", "tmp-repo-", "repo-"))):
-                rule = "temp_repo"
             if path.name == "node_modules":
                 rule = "node_modules"
             if rule:
@@ -278,7 +298,9 @@ def apply_one(root, candidate, threshold):
     age = auto_age(candidate.category, candidate.directory, path.relative_to(candidate.directory))
     if not age:
         return "protected"
-    with open_directory(root) as base, open_directory(path.parent) as parent:
+    with open_directory(root) as (base, _), open_directory(path.parent, is_temp_repo) as (parent, repo):
+        if repo:
+            return "protected"
         info = os.fstat(parent)
         if (identity(os.fstat(base)) != candidate.root_id or identity(info) != candidate.parent_id
                 or info.st_uid != os.geteuid() or info.st_mode & 0o022
