@@ -33,6 +33,10 @@ shasum -a 256 Yuliang-0.1.0-beta.1-arm64.dmg
 - **绿色安全项移入废纸篓 + 一键撤销**：不会直接永久删除，随时可以还原。
 - **SQLite WAL 占锁识别 + 无损截断**：写入日志膨胀时，先识别是否有进程占着锁；没有占锁时再用 SQLite 官方检查点把日志刷回主库并截断，不损坏数据库。
 
+## 开发工具
+
+[Yuliang Guard](Tools/YuliangGuard/README.md) 是独立的 Python 命令行工具，可扫描 AI 与开发工具缓存、预览清理计划。工具文档包含测试命令和 Swift 接入约定。本仓库提供内测发布页和该工具，不包含 macOS App 源码。
+
 ## 反馈
 
 免费公开内测中，欢迎反馈：
@@ -41,5 +45,3 @@ shasum -a 256 Yuliang-0.1.0-beta.1-arm64.dmg
 - GitHub Issues：https://github.com/runesleo/yuliang/issues
 
 希望你告诉我们：扫出多少可回收空间、实际清出多少、有没有踩坑、哪个功能最有用或最想补。
-
-本仓库仅用于发布安装包与公开介绍页，不包含源代码。
