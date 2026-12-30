@@ -45,3 +45,7 @@ shasum -a 256 Yuliang-0.1.0-beta.1-arm64.dmg
 - GitHub Issues：https://github.com/runesleo/yuliang/issues
 
 希望你告诉我们：扫出多少可回收空间、实际清出多少、有没有踩坑、哪个功能最有用或最想补。
+
+## 路线图
+
+先验证同一版本的首次安装、扫描、授权恢复和撤销。区分预计与实际释放空间。后续按用户设定的余量预测空间压力，只在明确许可内维护可恢复资源。
